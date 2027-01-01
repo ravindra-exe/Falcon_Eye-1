@@ -72,7 +72,6 @@ export function App() {
   const [selectedAlertId, setSelectedAlertId] = useState(alertIdFromHash(window.location.hash));
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [cameras, setCameras] = useState<Camera[]>([]);
-  const [events, setEvents] = useState<EventRecord[]>([]);
   const [devices, setDevices] = useState<Device[]>([]);
   const [detections, setDetections] = useState<DetectionRecord[]>([]);
   const [apiStatus, setApiStatus] = useState("Connecting...");
@@ -120,10 +119,6 @@ export function App() {
         })));
       })
       .catch(() => undefined);
-
-    fetchJson<{ items: EventRecord[] }>("/api/v1/events")
-      .then((payload) => setEvents(payload.items))
-      .catch(() => setEvents([]));
 
     fetchJson<{ items: Device[] }>("/api/v1/devices")
       .then((payload) => setDevices(payload.items))
@@ -193,7 +188,7 @@ export function App() {
           </div>
         </header>
 
-        {route === "live" && <LiveView />}
+        {route === "live" && <LiveView apiStatus={apiStatus} socketStatus={socketStatus} />}
         {route === "alerts" && (
           <AlertsView
             alerts={alerts}
@@ -204,7 +199,7 @@ export function App() {
         {route === "cameras" && (
           <CamerasView cameras={cameras} detections={detections} />
         )}
-        {route === "events" && <EventsView events={events} />}
+        {route === "events" && <EventsView />}
         {route === "database" && <DatabaseView />}
         {route === "health" && <HealthView devices={devices} />}
         {route === "settings" && <SettingsView />}
@@ -213,23 +208,75 @@ export function App() {
   );
 }
 
-function LiveView() {
+function LiveView({ apiStatus, socketStatus }: { apiStatus: string; socketStatus: string }) {
+  const fileUrlRef = useRef<string | null>(null);
+  const [source, setSource] = useState<{ url: string; name: string } | null>(null);
+  const [status, setStatus] = useState("No test video selected");
+
+  useEffect(() => () => {
+    if (fileUrlRef.current) URL.revokeObjectURL(fileUrlRef.current);
+  }, []);
+
+  function selectVideo(file: File | undefined) {
+    if (fileUrlRef.current) URL.revokeObjectURL(fileUrlRef.current);
+    fileUrlRef.current = null;
+    if (!file) {
+      setSource(null);
+      setStatus("No test video selected");
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    fileUrlRef.current = url;
+    setSource({ url, name: file.name });
+    setStatus("Loading test video…");
+  }
+
   return (
-    <section className="page-grid live-grid">
-      <div className="live-panel" aria-label="Live video placeholder">
-        <div className="crosshair" />
-        <p>LIVE WALL</p>
-        <strong>NO CAMERA SOURCE CONNECTED</strong>
+    <section className="page">
+      <div className="toolbar">
+        <div><span className="section-label">LOCAL TEST PLAYBACK</span><h2>Live view demo</h2></div>
       </div>
-      <aside className="right-panel">
-        <h2>Unacknowledged alerts</h2>
-        <div className="metric-grid">
-          <Metric label="NEW" value="1" tone="high" />
-          <Metric label="CAMERAS" value="1" tone="neutral" />
-          <Metric label="ONLINE" value="0" tone="neutral" />
-        </div>
-        <div className="banner">All values are synthetic until a real integration is verified.</div>
-      </aside>
+      <div className="settings-card">
+        <label>
+          Select a local test video
+          <input
+            type="file"
+            accept="video/*"
+            onChange={(event) => {
+              selectVideo(event.currentTarget.files?.[0]);
+              event.currentTarget.value = "";
+            }}
+          />
+        </label>
+        {source && (
+          <>
+            <p>{source.name}</p>
+            <video
+              key={source.url}
+              src={source.url}
+              controls
+              playsInline
+              preload="metadata"
+              aria-label="Local test video"
+              style={{ width: "100%", maxHeight: "60vh", background: "#101820" }}
+              onLoadedMetadata={() => setStatus("Test video ready")}
+              onPlay={() => setStatus("Playing test video")}
+              onPause={() => setStatus("Playback paused")}
+              onEnded={() => setStatus("Playback ended")}
+              onError={() => setStatus("Cannot play this video format")}
+            />
+            <button className="button secondary" type="button" onClick={() => selectVideo(undefined)}>
+              Clear video
+            </button>
+          </>
+        )}
+        <p role="status">{status}</p>
+        <p>Local playback only. The file is not uploaded or analyzed by this page.</p>
+      </div>
+      <div className="metric-grid">
+        <Metric label="API" value={apiStatus} tone="neutral" />
+        <Metric label="DEMO CONNECTION" value={socketStatus} tone="neutral" />
+      </div>
     </section>
   );
 }
@@ -1055,24 +1102,85 @@ function cameraErrorMessage(error: unknown): string | undefined {
   return undefined;
 }
 
-function EventsView({ events }: { events: EventRecord[] }) {
+function EventsView() {
+  const [events, setEvents] = useState<EventRecord[]>([]);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [lastChecked, setLastChecked] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 5000);
+    async function load() {
+      try {
+        const response = await fetch("/api/v1/events", {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error(`Request failed: ${response.status}`);
+        const payload = await response.json() as { items: EventRecord[] };
+        if (!Array.isArray(payload.items)) throw new Error("Invalid event response");
+        if (active) {
+          setEvents(payload.items);
+          setError("");
+          setLastChecked(new Date().toLocaleTimeString());
+        }
+      } catch (cause) {
+        if (active) setError(cause instanceof Error ? cause.message : "Cannot load events");
+      } finally {
+        window.clearTimeout(timeout);
+        if (active) setLoading(false);
+      }
+    }
+    void load();
+    return () => {
+      active = false;
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [refreshKey]);
+
   return (
     <section className="page">
       <div className="toolbar">
-        <div><span className="section-label">AUDITABLE TEST RECORDS</span><h2>Events</h2></div>
+        <div><span className="section-label">LOCAL DEMO RECORDS</span><h2>Events</h2></div>
+        <button
+          type="button"
+          className="button secondary"
+          disabled={loading}
+          onClick={() => {
+            setLoading(true);
+            setError("");
+            setRefreshKey((value) => value + 1);
+          }}
+        >
+          {loading ? "Loading…" : "Refresh events"}
+        </button>
       </div>
-      <div className="table-card">
-        {events.map((event) => (
-          <article className="event-row" key={event.id}>
-            <div>
-              <span className="section-label">{event.label}</span>
-              <h3>{event.event_type}</h3>
-            </div>
-            <span>Confidence: {event.confidence.toFixed(2)}</span>
-            <time>{event.created_at}</time>
-          </article>
-        ))}
-      </div>
+      <p role="status">{lastChecked ? `Last successful refresh: ${lastChecked}` : "No successful refresh yet"}</p>
+      {error && <div className="error-state" role="alert">{error}. Previously loaded records, if any, are retained.</div>}
+      {!loading && !error && events.length === 0 && <EmptyState text="No demo events found." />}
+      {events.length > 0 && (
+        <div className="table-card" aria-busy={loading}>
+          {events.map((event) => {
+            const timestamp = new Date(event.created_at);
+            return (
+              <article className="event-row" key={event.id}>
+                <div>
+                  <span className="section-label">{event.label}</span>
+                  <h3>{event.event_type}</h3>
+                </div>
+                <span>{event.label === "SYNTHETIC" ? "Synthetic test event" : "Local demo record"}</span>
+                <time dateTime={event.created_at}>
+                  {Number.isNaN(timestamp.getTime()) ? "Unknown date" : timestamp.toLocaleString()}
+                </time>
+              </article>
+            );
+          })}
+        </div>
+      )}
     </section>
   );
 }
