@@ -1154,19 +1154,85 @@ function HealthView({ devices }: { devices: Device[] }) {
 }
 
 function SettingsView() {
+  const [checking, setChecking] = useState(false);
+  const [diagnostic, setDiagnostic] = useState<{
+    checkedAt: string;
+    status: string;
+    mode: string;
+    latencyMs: number;
+  } | null>(null);
+
+  async function checkConnection() {
+    setChecking(true);
+    const started = performance.now();
+    try {
+      const response = await fetch("http://127.0.0.1:8000/health", {
+        signal: AbortSignal.timeout(5000),
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error("Health request failed");
+      const health = await response.json() as { status: string; mode: string };
+      setDiagnostic({
+        checkedAt: new Date().toISOString(),
+        status: health.status,
+        mode: health.mode,
+        latencyMs: Math.round(performance.now() - started),
+      });
+    } catch {
+      setDiagnostic({
+        checkedAt: new Date().toISOString(),
+        status: "Unavailable",
+        mode: "Unknown",
+        latencyMs: Math.round(performance.now() - started),
+      });
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  function downloadDiagnostic() {
+    if (!diagnostic) return;
+    const blob = new Blob([JSON.stringify(diagnostic, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "falcon-demo-diagnostic.json";
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   return (
     <section className="page">
       <div className="toolbar">
         <div><span className="section-label">LOCAL CONFIGURATION</span><h2>Settings</h2></div>
       </div>
       <div className="settings-card">
+        <h3>Connection diagnostics</h3>
+        <p>Check the local demo API and download a diagnostic report without camera data or credentials.</p>
+        <div className="status-list" aria-live="polite">
+          <span>API status</span><strong>{diagnostic?.status ?? "Not checked"}</strong>
+          <span>Mode</span><strong>{diagnostic?.mode ?? "Unknown"}</strong>
+          <span>Request duration</span><strong>{diagnostic ? `${diagnostic.latencyMs} ms` : "—"}</strong>
+          <span>Last check</span><strong>{diagnostic ? new Date(diagnostic.checkedAt).toLocaleString() : "—"}</strong>
+        </div>
+        <div className="toolbar">
+          <button className="button" type="button" disabled={checking} onClick={checkConnection}>
+            {checking ? "Checking…" : "Check connection"}
+          </button>
+          <button className="button secondary" type="button" disabled={!diagnostic || checking} onClick={downloadDiagnostic}>
+            Download report
+          </button>
+        </div>
+      </div>
+      <div className="settings-card">
         <h3>Development status</h3>
-        <p>Authentication, database persistence, camera capture, inference, and evidence storage are not connected.</p>
+        <p>This application is a local demonstration, not a production service.</p>
         <div className="status-list">
-          <span>API</span><strong>Running in synthetic mode</strong>
-          <span>Database</span><strong>Not connected</strong>
+          <span>Database</span><strong>Local SQLite demo storage</strong>
           <span>Identity</span><strong>Not configured</strong>
-          <span>Camera source</span><strong>Not connected</strong>
+          <span>Production deployment</span><strong>Not supported</strong>
         </div>
       </div>
     </section>
