@@ -58,6 +58,14 @@ def reset_alert_store() -> None:
     completed_mutations.clear()
 
 
+@pytest.fixture(autouse=True)
+def isolate_demo_state(monkeypatch, tmp_path):
+    monkeypatch.setenv("FALCON_DETECTION_DB_PATH", str(tmp_path / "detections.sqlite3"))
+    reset_alert_store()
+    yield
+    reset_alert_store()
+
+
 def test_health_is_synthetic(monkeypatch):
     demo_environment(monkeypatch)
     with TestClient(app) as client:
@@ -329,3 +337,14 @@ def test_missing_secret_prevents_startup(monkeypatch):
         assert "JWT_SECRET" in str(exc)
     else:
         raise AssertionError("startup should fail without the required JWT secret")
+
+
+def test_non_demo_environment_prevents_startup(monkeypatch, tmp_path):
+    demo_environment(monkeypatch)
+    monkeypatch.setenv("FALCON_ENV", "production")
+
+    with pytest.raises(RuntimeError, match="supports FALCON_ENV=demo only"):
+        with TestClient(app):
+            pass
+
+    assert not (tmp_path / "detections.sqlite3").exists()
