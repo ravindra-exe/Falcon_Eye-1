@@ -62,7 +62,7 @@ type DetectionRecord = {
 };
 
 async function fetchJson<T>(path: string): Promise<T> {
-  const response = await fetch(`http://127.0.0.1:8000${path}`);
+  const response = await fetch(path);
   if (!response.ok) throw new Error(`Request failed: ${response.status}`);
   return response.json() as Promise<T>;
 }
@@ -137,7 +137,7 @@ export function App() {
     loadDetections();
     const detectionInterval = window.setInterval(loadDetections, 2000);
 
-    const socket = new WebSocket("ws://127.0.0.1:8000/ws/v1/operator");
+    const socket = new WebSocket(`${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}/ws/v1/operator`);
     socket.onopen = () => setSocketStatus("Connected");
     socket.onclose = () => setSocketStatus("Disconnected");
     socket.onmessage = (event) => {
@@ -271,7 +271,7 @@ function AlertsView({
     setMutationError("");
     try {
       const response = await fetch(
-        `http://127.0.0.1:8000/api/v1/alerts/${selectedId}/${action.replace("_", "-")}`,
+        `/api/v1/alerts/${selectedId}/${action.replace("_", "-")}`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -471,7 +471,7 @@ function CamerasView({
               <button
                 className="text-button"
                 onClick={() => {
-                  void fetch(`http://127.0.0.1:8000/api/v1/camera-configs/${camera.id}`, {
+                  void fetch(`/api/v1/camera-configs/${camera.id}`, {
                     method: "DELETE",
                   }).then(() => window.location.reload());
                 }}
@@ -627,7 +627,7 @@ function BrowserCameraPreview() {
             setPersonBoxes(people);
 
             const detectedAt = new Date(inferenceNow).toISOString();
-            void fetch("http://127.0.0.1:8000/api/v1/detections", {
+            void fetch("/api/v1/detections", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
@@ -689,7 +689,7 @@ function BrowserCameraPreview() {
           },
           ...previousAlerts,
         ].slice(0, 5));
-        void fetch("http://127.0.0.1:8000/api/v1/detections", {
+        void fetch("/api/v1/detections", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -977,7 +977,7 @@ function BrowserCameraPreview() {
             className="button secondary"
             disabled={!sourceName.trim() || sourceType === "rtsp" || sourceType === "onvif"}
             onClick={() => {
-              void fetch("http://127.0.0.1:8000/api/v1/camera-configs", {
+              void fetch("/api/v1/camera-configs", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
@@ -1144,7 +1144,7 @@ function HealthView({ devices }: { devices: Device[] }) {
     let timer: number | undefined;
     async function refresh() {
       try {
-        const response = await fetch("http://127.0.0.1:8000/ready", {
+        const response = await fetch("/ready", {
           cache: "no-store",
           signal: AbortSignal.timeout(5000),
         });
@@ -1224,7 +1224,7 @@ function SettingsView() {
     setChecking(true);
     const started = performance.now();
     try {
-      const response = await fetch("http://127.0.0.1:8000/health", {
+      const response = await fetch("/health", {
         signal: AbortSignal.timeout(5000),
         cache: "no-store",
       });
