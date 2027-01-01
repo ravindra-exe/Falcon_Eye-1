@@ -6,12 +6,14 @@ import pytest
 API_GATEWAY_APP = Path(__file__).resolve().parents[1] / "apps" / "api-gateway"
 sys.path.insert(0, str(API_GATEWAY_APP))
 
+from app.local_demo import mount_dashboard  # noqa: E402
 from app.main import (  # noqa: E402
     alert_actions_store,
     alerts_store,
     app,
     completed_mutations,
 )
+from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 
@@ -417,3 +419,28 @@ def test_readiness_does_not_create_missing_database(monkeypatch, tmp_path):
         assert response.status_code == 503
         assert response.json()["checks"]["local_storage"] == "unavailable"
         assert not missing_path.exists()
+
+
+def test_local_demo_serves_dashboard_and_api(tmp_path):
+    application = FastAPI()
+
+    @application.get("/health")
+    def health():
+        return {"status": "ok"}
+
+    (tmp_path / "index.html").write_text("<h1>Falcon demo</h1>", encoding="utf-8")
+    assets = tmp_path / "assets"
+    assets.mkdir()
+    (assets / "app.js").write_text("console.log('demo');", encoding="utf-8")
+    mount_dashboard(application, tmp_path)
+
+    with TestClient(application) as client:
+        assert "Falcon demo" in client.get("/").text
+        assert client.get("/assets/app.js").status_code == 200
+        assert client.get("/health").json() == {"status": "ok"}
+        assert client.get("/api/v1/missing").status_code == 404
+
+
+def test_local_demo_requires_built_dashboard(tmp_path):
+    with pytest.raises(RuntimeError, match="Dashboard build missing"):
+        mount_dashboard(FastAPI(), tmp_path)
