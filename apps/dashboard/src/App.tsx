@@ -62,7 +62,7 @@ type DetectionRecord = {
 };
 
 async function fetchJson<T>(path: string): Promise<T> {
-  const response = await fetch(`http://127.0.0.1:8000${path}`);
+  const response = await fetch(path);
   if (!response.ok) throw new Error(`Request failed: ${response.status}`);
   return response.json() as Promise<T>;
 }
@@ -137,7 +137,7 @@ export function App() {
     loadDetections();
     const detectionInterval = window.setInterval(loadDetections, 2000);
 
-    const socket = new WebSocket("ws://127.0.0.1:8000/ws/v1/operator");
+    const socket = new WebSocket(`${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}/ws/v1/operator`);
     socket.onopen = () => setSocketStatus("Connected");
     socket.onclose = () => setSocketStatus("Disconnected");
     socket.onmessage = (event) => {
@@ -271,7 +271,7 @@ function AlertsView({
     setMutationError("");
     try {
       const response = await fetch(
-        `http://127.0.0.1:8000/api/v1/alerts/${selectedId}/${action.replace("_", "-")}`,
+        `/api/v1/alerts/${selectedId}/${action.replace("_", "-")}`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -471,7 +471,7 @@ function CamerasView({
               <button
                 className="text-button"
                 onClick={() => {
-                  void fetch(`http://127.0.0.1:8000/api/v1/camera-configs/${camera.id}`, {
+                  void fetch(`/api/v1/camera-configs/${camera.id}`, {
                     method: "DELETE",
                   }).then(() => window.location.reload());
                 }}
@@ -627,7 +627,7 @@ function BrowserCameraPreview() {
             setPersonBoxes(people);
 
             const detectedAt = new Date(inferenceNow).toISOString();
-            void fetch("http://127.0.0.1:8000/api/v1/detections", {
+            void fetch("/api/v1/detections", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
@@ -689,7 +689,7 @@ function BrowserCameraPreview() {
           },
           ...previousAlerts,
         ].slice(0, 5));
-        void fetch("http://127.0.0.1:8000/api/v1/detections", {
+        void fetch("/api/v1/detections", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -977,7 +977,7 @@ function BrowserCameraPreview() {
             className="button secondary"
             disabled={!sourceName.trim() || sourceType === "rtsp" || sourceType === "onvif"}
             onClick={() => {
-              void fetch("http://127.0.0.1:8000/api/v1/camera-configs", {
+              void fetch("/api/v1/camera-configs", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
@@ -1132,11 +1132,69 @@ function DatabaseView() {
 }
 
 function HealthView({ devices }: { devices: Device[] }) {
+  const [readiness, setReadiness] = useState<{
+    status: string;
+    checks: { api: string; local_storage: string };
+  } | null>(null);
+  const [error, setError] = useState("");
+  const [checkedAt, setCheckedAt] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    let timer: number | undefined;
+    async function refresh() {
+      try {
+        const response = await fetch("/ready", {
+          cache: "no-store",
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!response.ok && response.status !== 503) {
+          throw new Error(`Readiness request failed: ${response.status}`);
+        }
+        const payload = await response.json() as {
+          status: string;
+          checks: { api: string; local_storage: string };
+        };
+        if (active) {
+          setReadiness(payload);
+          setError("");
+        }
+      } catch {
+        if (active) {
+          setReadiness(null);
+          setError("Cannot reach the local readiness endpoint.");
+        }
+      } finally {
+        if (active) {
+          setCheckedAt(new Date().toLocaleTimeString());
+          timer = window.setTimeout(refresh, 5000);
+        }
+      }
+    }
+    void refresh();
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, []);
+
   return (
     <section className="page">
       <div className="toolbar">
-        <div><span className="section-label">LOCAL NODE</span><h2>System health</h2></div>
+        <div><span className="section-label">LOCAL DEMO</span><h2>System health</h2></div>
       </div>
+      <div className="settings-card" aria-live="polite">
+        <h3>Service readiness</h3>
+        {error && <p role="alert">{error}</p>}
+        <div className="status-list">
+          <span>Overall</span><strong>{readiness?.status ?? (error ? "Unknown" : "Checking…")}</strong>
+          <span>API</span><strong>{readiness?.checks.api ?? "Unknown"}</strong>
+          <span>Local database</span><strong>{readiness?.checks.local_storage ?? "Unknown"}</strong>
+          <span>Last checked</span><strong>{checkedAt || "—"}</strong>
+        </div>
+        <p>Refreshes every five seconds. Readiness checks database access and schema presence, not production capability.</p>
+      </div>
+      <h3>Synthetic device records</h3>
       <div className="card-grid">
         {devices.map((device) => (
           <article className="asset-card" key={device.id}>
@@ -1154,19 +1212,85 @@ function HealthView({ devices }: { devices: Device[] }) {
 }
 
 function SettingsView() {
+  const [checking, setChecking] = useState(false);
+  const [diagnostic, setDiagnostic] = useState<{
+    checkedAt: string;
+    status: string;
+    mode: string;
+    latencyMs: number;
+  } | null>(null);
+
+  async function checkConnection() {
+    setChecking(true);
+    const started = performance.now();
+    try {
+      const response = await fetch("/health", {
+        signal: AbortSignal.timeout(5000),
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error("Health request failed");
+      const health = await response.json() as { status: string; mode: string };
+      setDiagnostic({
+        checkedAt: new Date().toISOString(),
+        status: health.status,
+        mode: health.mode,
+        latencyMs: Math.round(performance.now() - started),
+      });
+    } catch {
+      setDiagnostic({
+        checkedAt: new Date().toISOString(),
+        status: "Unavailable",
+        mode: "Unknown",
+        latencyMs: Math.round(performance.now() - started),
+      });
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  function downloadDiagnostic() {
+    if (!diagnostic) return;
+    const blob = new Blob([JSON.stringify(diagnostic, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "falcon-demo-diagnostic.json";
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   return (
     <section className="page">
       <div className="toolbar">
         <div><span className="section-label">LOCAL CONFIGURATION</span><h2>Settings</h2></div>
       </div>
       <div className="settings-card">
+        <h3>Connection diagnostics</h3>
+        <p>Check the local demo API and download a diagnostic report without camera data or credentials.</p>
+        <div className="status-list" aria-live="polite">
+          <span>API status</span><strong>{diagnostic?.status ?? "Not checked"}</strong>
+          <span>Mode</span><strong>{diagnostic?.mode ?? "Unknown"}</strong>
+          <span>Request duration</span><strong>{diagnostic ? `${diagnostic.latencyMs} ms` : "—"}</strong>
+          <span>Last check</span><strong>{diagnostic ? new Date(diagnostic.checkedAt).toLocaleString() : "—"}</strong>
+        </div>
+        <div className="toolbar">
+          <button className="button" type="button" disabled={checking} onClick={checkConnection}>
+            {checking ? "Checking…" : "Check connection"}
+          </button>
+          <button className="button secondary" type="button" disabled={!diagnostic || checking} onClick={downloadDiagnostic}>
+            Download report
+          </button>
+        </div>
+      </div>
+      <div className="settings-card">
         <h3>Development status</h3>
-        <p>Authentication, database persistence, camera capture, inference, and evidence storage are not connected.</p>
+        <p>This application is a local demonstration, not a production service.</p>
         <div className="status-list">
-          <span>API</span><strong>Running in synthetic mode</strong>
-          <span>Database</span><strong>Not connected</strong>
+          <span>Database</span><strong>Local SQLite demo storage</strong>
           <span>Identity</span><strong>Not configured</strong>
-          <span>Camera source</span><strong>Not connected</strong>
+          <span>Production deployment</span><strong>Not supported</strong>
         </div>
       </div>
     </section>

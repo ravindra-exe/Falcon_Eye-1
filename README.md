@@ -62,6 +62,24 @@ without the license, provenance, benchmark, and model-registry work described
 in `docs/DATASET_AND_ANNOTATION_PLAN.md`. Local detection records are stored in
 `data/falcon-detections.sqlite3`, which is intentionally excluded from Git.
 
+## Single-process local demo
+
+After preparing the local `.env` as described above, build and run from the
+repository root:
+
+```sh
+uv sync --frozen
+npm --prefix apps/dashboard ci
+npm --prefix apps/dashboard run build
+uv run uvicorn app.local_demo:create_app --factory --env-file .env --app-dir apps/api-gateway --host 127.0.0.1 --port 8000
+```
+
+Open <http://127.0.0.1:8000> and check <http://127.0.0.1:8000/ready>.
+The dashboard, API, and WebSocket share a single origin. During development,
+the Vite server and preview proxy those same paths to the local API.
+Keep the service bound to loopback. This is a local demonstration launcher,
+not an authenticated production deployment.
+
 ## Demo safety and release status
 
 The API and dashboard are local demo services, not a public production deployment. The API refuses to start unless `FALCON_ENV=demo`; this is a safety guard, not an authentication mechanism. Do not expose them to the internet or use real operational camera feeds. Compose starts supporting infrastructure only; its development credentials and anonymous MQTT configuration are not production settings. Infrastructure ports are bound to loopback. Authentication, authorization, durable alert state, worker implementations and end-to-end deployment validation remain release gates.

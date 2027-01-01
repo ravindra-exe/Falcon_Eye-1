@@ -3,6 +3,13 @@ import react from "@vitejs/plugin-react";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+const proxy = {
+  "/api": "http://127.0.0.1:8000",
+  "/health": "http://127.0.0.1:8000",
+  "/ready": "http://127.0.0.1:8000",
+  "/ws": { target: "ws://127.0.0.1:8000", ws: true },
+};
+
 export default defineConfig({
   plugins: [react()],
   cacheDir: join(tmpdir(), "falcon-eye-vite-cache"),
@@ -10,10 +17,12 @@ export default defineConfig({
     host: "127.0.0.1",
     port: 5173,
     strictPort: true,
+    proxy,
   },
   preview: {
     host: "127.0.0.1",
     port: 4173,
     strictPort: true,
+    proxy,
   },
 });

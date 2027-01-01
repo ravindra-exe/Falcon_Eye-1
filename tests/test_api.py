@@ -6,12 +6,14 @@ import pytest
 API_GATEWAY_APP = Path(__file__).resolve().parents[1] / "apps" / "api-gateway"
 sys.path.insert(0, str(API_GATEWAY_APP))
 
+from app.local_demo import mount_dashboard  # noqa: E402
 from app.main import (  # noqa: E402
     alert_actions_store,
     alerts_store,
     app,
     completed_mutations,
 )
+from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 
@@ -348,3 +350,97 @@ def test_non_demo_environment_prevents_startup(monkeypatch, tmp_path):
             pass
 
     assert not (tmp_path / "detections.sqlite3").exists()
+
+
+def test_alert_idempotency_key_rejects_different_request(monkeypatch):
+    demo_environment(monkeypatch)
+    path = "/api/v1/alerts/synthetic-intrusion-001"
+    body = {
+        "actor": "demo-operator",
+        "purpose": "Synthetic test review",
+        "idempotency_key": "shared-key",
+    }
+    with TestClient(app) as client:
+        first = client.post(f"{path}/acknowledge", json=body)
+        different_action = client.post(f"{path}/resolve", json=body)
+        different_body = client.post(
+            f"{path}/acknowledge", json={**body, "purpose": "Different purpose"}
+        )
+        detail = client.get(path)
+
+    assert first.status_code == 200
+    for response in (different_action, different_body):
+        assert response.status_code == 409
+        assert response.json()["code"] == "idempotency_conflict"
+    assert detail.json()["item"]["status"] == "acknowledged"
+    assert len(detail.json()["actions"]) == 1
+
+
+def test_false_positive_is_terminal(monkeypatch):
+    demo_environment(monkeypatch)
+    path = "/api/v1/alerts/synthetic-intrusion-001/false-positive"
+    body = {
+        "actor": "demo-operator",
+        "purpose": "Synthetic test review",
+        "reason": "Synthetic input",
+        "idempotency_key": "first-review",
+    }
+    with TestClient(app) as client:
+        first = client.post(path, json=body)
+        replay = client.post(path, json=body)
+        conflict = client.post(path, json={**body, "idempotency_key": "second-review"})
+
+    assert first.status_code == 200
+    assert replay.json() == first.json()
+    assert conflict.status_code == 409
+    assert conflict.json()["code"] == "invalid_transition"
+
+
+def test_readiness_reports_local_schema(monkeypatch):
+    demo_environment(monkeypatch)
+    with TestClient(app) as client:
+        response = client.get("/ready")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "ready",
+        "mode": "synthetic",
+        "checks": {"api": "ok", "local_storage": "ok"},
+    }
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_readiness_does_not_create_missing_database(monkeypatch, tmp_path):
+    demo_environment(monkeypatch)
+    missing_path = tmp_path / "missing.sqlite3"
+    with TestClient(app) as client:
+        monkeypatch.setenv("FALCON_DETECTION_DB_PATH", str(missing_path))
+        response = client.get("/ready")
+        assert response.status_code == 503
+        assert response.json()["checks"]["local_storage"] == "unavailable"
+        assert not missing_path.exists()
+
+
+def test_local_demo_serves_dashboard_and_api(tmp_path):
+    application = FastAPI()
+
+    @application.get("/health")
+    def health():
+        return {"status": "ok"}
+
+    (tmp_path / "index.html").write_text("<h1>Falcon demo</h1>", encoding="utf-8")
+    assets = tmp_path / "assets"
+    assets.mkdir()
+    (assets / "app.js").write_text("console.log('demo');", encoding="utf-8")
+    mount_dashboard(application, tmp_path)
+
+    with TestClient(application) as client:
+        assert "Falcon demo" in client.get("/").text
+        assert client.get("/assets/app.js").status_code == 200
+        assert client.get("/health").json() == {"status": "ok"}
+        assert client.get("/api/v1/missing").status_code == 404
+
+
+def test_local_demo_requires_built_dashboard(tmp_path):
+    with pytest.raises(RuntimeError, match="Dashboard build missing"):
+        mount_dashboard(FastAPI(), tmp_path)
