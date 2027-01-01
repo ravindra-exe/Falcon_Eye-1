@@ -24,7 +24,9 @@ from .config import ConfigurationError, load_settings
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     try:
-        load_settings()
+        settings = load_settings()
+        if settings.falcon_env != "demo":
+            raise ConfigurationError("This synthetic API supports FALCON_ENV=demo only")
     except ConfigurationError as exc:
         raise RuntimeError(str(exc)) from exc
     init_detection_database()
