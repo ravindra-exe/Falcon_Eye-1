@@ -234,7 +234,7 @@ alerts_store: dict[str, dict[str, object]] = {
     }
 }
 alert_actions_store: dict[str, list[dict[str, object]]] = {"synthetic-intrusion-001": []}
-completed_mutations: dict[str, dict[str, object]] = {}
+completed_mutations: dict[str, tuple[str, str, AlertMutation, dict[str, object]]] = {}
 
 
 @app.get("/health")
@@ -275,7 +275,20 @@ def mutate_alert(
 
     previous = completed_mutations.get(mutation.idempotency_key)
     if previous is not None:
-        return deepcopy(previous)
+        previous_alert_id, previous_action, previous_mutation, previous_result = previous
+        if (alert_id, action, mutation) != (
+            previous_alert_id,
+            previous_action,
+            previous_mutation,
+        ):
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "detail": "Idempotency key already used for a different request",
+                    "code": "idempotency_conflict",
+                },
+            )
+        return deepcopy(previous_result)
 
     previous_status = str(alert["status"])
     if action == "acknowledge":
@@ -318,11 +331,11 @@ def mutate_alert(
                     "code": "reason_required",
                 },
             )
-        if previous_status in {"resolved", "closed"}:
+        if previous_status not in {"new", "acknowledged", "escalated"}:
             return JSONResponse(
                 status_code=409,
                 content={
-                    "detail": "Resolved alerts cannot be marked false positive",
+                    "detail": "Closed alerts cannot be marked false positive",
                     "code": "invalid_transition",
                 },
             )
@@ -338,11 +351,11 @@ def mutate_alert(
         "reason": mutation.reason,
         "previous_status": previous_status,
         "new_status": alert["status"],
-        "acted_at": "2026-11-19T08:42:09+05:30",
+        "acted_at": datetime.now(UTC).isoformat(),
     }
     alert_actions_store.setdefault(alert_id, []).append(action_record)
     result: dict[str, object] = {"item": deepcopy(alert), "action": deepcopy(action_record)}
-    completed_mutations[mutation.idempotency_key] = result
+    completed_mutations[mutation.idempotency_key] = (alert_id, action, mutation, result)
     return result
 
 
