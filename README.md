@@ -34,16 +34,21 @@ local configuration names and safe dummy values.
 ## Local demo install
 
 1. Install Python 3.12.9, Node 20.20.2, and Docker Desktop.
-2. Copy `.env.example` to `.env` and keep every secret local.
+2. Copy `.env.example` to `.env`. Set `JWT_SECRET` to a random value of at least 32 characters and `OBJECT_STORE_SECRET_KEY` to a non-placeholder local secret. Keep both out of Git.
+
+   Run all commands from the repository root.
 3. Start the API:
 
    ```powershell
-   uv run uvicorn app.main:app --app-dir apps/api-gateway --host 127.0.0.1 --port 8000
+   uv sync --frozen
+   uv run uvicorn app.main:app --env-file .env --app-dir apps/api-gateway --host 127.0.0.1 --port 8000
    ```
 
 4. Start the dashboard:
 
    ```powershell
+   npm --prefix apps/dashboard ci
+   npm --prefix apps/dashboard run build
    npm --prefix apps/dashboard run preview -- --host 127.0.0.1 --port 4173 --strictPort
    ```
 
@@ -56,3 +61,7 @@ the browser for the demo; it is not a production-approved person/vehicle model
 without the license, provenance, benchmark, and model-registry work described
 in `docs/DATASET_AND_ANNOTATION_PLAN.md`. Local detection records are stored in
 `data/falcon-detections.sqlite3`, which is intentionally excluded from Git.
+
+## Demo safety and release status
+
+The API and dashboard are local demo services, not a public production deployment. Do not expose them to the internet or use real operational camera feeds. Compose starts supporting infrastructure only; its development credentials and anonymous MQTT configuration are not production settings. Infrastructure ports are bound to loopback. Authentication, authorization, durable alert state, worker implementations and end-to-end deployment validation remain release gates.
