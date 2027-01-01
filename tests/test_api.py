@@ -348,3 +348,47 @@ def test_non_demo_environment_prevents_startup(monkeypatch, tmp_path):
             pass
 
     assert not (tmp_path / "detections.sqlite3").exists()
+
+
+def test_alert_idempotency_key_rejects_different_request(monkeypatch):
+    demo_environment(monkeypatch)
+    path = "/api/v1/alerts/synthetic-intrusion-001"
+    body = {
+        "actor": "demo-operator",
+        "purpose": "Synthetic test review",
+        "idempotency_key": "shared-key",
+    }
+    with TestClient(app) as client:
+        first = client.post(f"{path}/acknowledge", json=body)
+        different_action = client.post(f"{path}/resolve", json=body)
+        different_body = client.post(
+            f"{path}/acknowledge", json={**body, "purpose": "Different purpose"}
+        )
+        detail = client.get(path)
+
+    assert first.status_code == 200
+    for response in (different_action, different_body):
+        assert response.status_code == 409
+        assert response.json()["code"] == "idempotency_conflict"
+    assert detail.json()["item"]["status"] == "acknowledged"
+    assert len(detail.json()["actions"]) == 1
+
+
+def test_false_positive_is_terminal(monkeypatch):
+    demo_environment(monkeypatch)
+    path = "/api/v1/alerts/synthetic-intrusion-001/false-positive"
+    body = {
+        "actor": "demo-operator",
+        "purpose": "Synthetic test review",
+        "reason": "Synthetic input",
+        "idempotency_key": "first-review",
+    }
+    with TestClient(app) as client:
+        first = client.post(path, json=body)
+        replay = client.post(path, json=body)
+        conflict = client.post(path, json={**body, "idempotency_key": "second-review"})
+
+    assert first.status_code == 200
+    assert replay.json() == first.json()
+    assert conflict.status_code == 409
+    assert conflict.json()["code"] == "invalid_transition"
