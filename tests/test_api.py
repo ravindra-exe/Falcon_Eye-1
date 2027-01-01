@@ -392,3 +392,28 @@ def test_false_positive_is_terminal(monkeypatch):
     assert replay.json() == first.json()
     assert conflict.status_code == 409
     assert conflict.json()["code"] == "invalid_transition"
+
+
+def test_readiness_reports_local_schema(monkeypatch):
+    demo_environment(monkeypatch)
+    with TestClient(app) as client:
+        response = client.get("/ready")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "ready",
+        "mode": "synthetic",
+        "checks": {"api": "ok", "local_storage": "ok"},
+    }
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_readiness_does_not_create_missing_database(monkeypatch, tmp_path):
+    demo_environment(monkeypatch)
+    missing_path = tmp_path / "missing.sqlite3"
+    with TestClient(app) as client:
+        monkeypatch.setenv("FALCON_DETECTION_DB_PATH", str(missing_path))
+        response = client.get("/ready")
+        assert response.status_code == 503
+        assert response.json()["checks"]["local_storage"] == "unavailable"
+        assert not missing_path.exists()
