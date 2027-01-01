@@ -1132,11 +1132,69 @@ function DatabaseView() {
 }
 
 function HealthView({ devices }: { devices: Device[] }) {
+  const [readiness, setReadiness] = useState<{
+    status: string;
+    checks: { api: string; local_storage: string };
+  } | null>(null);
+  const [error, setError] = useState("");
+  const [checkedAt, setCheckedAt] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    let timer: number | undefined;
+    async function refresh() {
+      try {
+        const response = await fetch("http://127.0.0.1:8000/ready", {
+          cache: "no-store",
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!response.ok && response.status !== 503) {
+          throw new Error(`Readiness request failed: ${response.status}`);
+        }
+        const payload = await response.json() as {
+          status: string;
+          checks: { api: string; local_storage: string };
+        };
+        if (active) {
+          setReadiness(payload);
+          setError("");
+        }
+      } catch {
+        if (active) {
+          setReadiness(null);
+          setError("Cannot reach the local readiness endpoint.");
+        }
+      } finally {
+        if (active) {
+          setCheckedAt(new Date().toLocaleTimeString());
+          timer = window.setTimeout(refresh, 5000);
+        }
+      }
+    }
+    void refresh();
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, []);
+
   return (
     <section className="page">
       <div className="toolbar">
-        <div><span className="section-label">LOCAL NODE</span><h2>System health</h2></div>
+        <div><span className="section-label">LOCAL DEMO</span><h2>System health</h2></div>
       </div>
+      <div className="settings-card" aria-live="polite">
+        <h3>Service readiness</h3>
+        {error && <p role="alert">{error}</p>}
+        <div className="status-list">
+          <span>Overall</span><strong>{readiness?.status ?? (error ? "Unknown" : "Checking…")}</strong>
+          <span>API</span><strong>{readiness?.checks.api ?? "Unknown"}</strong>
+          <span>Local database</span><strong>{readiness?.checks.local_storage ?? "Unknown"}</strong>
+          <span>Last checked</span><strong>{checkedAt || "—"}</strong>
+        </div>
+        <p>Refreshes every five seconds. Readiness checks database access and schema presence, not production capability.</p>
+      </div>
+      <h3>Synthetic device records</h3>
       <div className="card-grid">
         {devices.map((device) => (
           <article className="asset-card" key={device.id}>
