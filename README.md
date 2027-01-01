@@ -64,4 +64,4 @@ in `docs/DATASET_AND_ANNOTATION_PLAN.md`. Local detection records are stored in
 
 ## Demo safety and release status
 
-The API and dashboard are local demo services, not a public production deployment. Do not expose them to the internet or use real operational camera feeds. Compose starts supporting infrastructure only; its development credentials and anonymous MQTT configuration are not production settings. Infrastructure ports are bound to loopback. Authentication, authorization, durable alert state, worker implementations and end-to-end deployment validation remain release gates.
+The API and dashboard are local demo services, not a public production deployment. The API refuses to start unless `FALCON_ENV=demo`; this is a safety guard, not an authentication mechanism. Do not expose them to the internet or use real operational camera feeds. Compose starts supporting infrastructure only; its development credentials and anonymous MQTT configuration are not production settings. Infrastructure ports are bound to loopback. Authentication, authorization, durable alert state, worker implementations and end-to-end deployment validation remain release gates.
