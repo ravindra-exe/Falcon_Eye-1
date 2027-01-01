@@ -5,7 +5,7 @@ import sqlite3
 import time
 from base64 import b64decode
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager, closing, suppress
 from copy import deepcopy
 from datetime import UTC, datetime
 from pathlib import Path
@@ -240,6 +240,35 @@ completed_mutations: dict[str, tuple[str, str, AlertMutation, dict[str, object]]
 @app.get("/health")
 async def health() -> dict[str, str]:
     return {"status": "ok", "mode": "synthetic"}
+
+
+@app.get("/ready")
+def readiness() -> JSONResponse:
+    """Check local demo storage without creating or modifying the database."""
+    storage_ready = False
+    try:
+        uri = detection_database_path().resolve().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=1.0)) as connection:
+            rows = connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+            tables = {row[0] for row in rows}
+            storage_ready = {"camera_configs", "detections"}.issubset(tables)
+    except (OSError, sqlite3.Error):
+        pass
+
+    return JSONResponse(
+        status_code=200 if storage_ready else 503,
+        headers={"Cache-Control": "no-store"},
+        content={
+            "status": "ready" if storage_ready else "not_ready",
+            "mode": "synthetic",
+            "checks": {
+                "api": "ok",
+                "local_storage": "ok" if storage_ready else "unavailable",
+            },
+        },
+    )
 
 
 @app.get("/api/v1/alerts")
